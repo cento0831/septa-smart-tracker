@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B0F17" />
+    <title>SEPTA Rail Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              ink: "#0B0F17",
+              panel: "#121826",
+              line: "#1E293B",
+              bsl: "#F58220",
+              mfl: "#0099D8",
+              mute: "#94A3B8",
+            },
+            fontFamily: {
+              display: ['"DM Sans"', "system-ui", "sans-serif"],
+              mono: ['"JetBrains Mono"', "ui-monospace", "monospace"],
+            },
+          },
+        },
+      };
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      body { background: #0B0F17; }
+      .ticker-track {
+        animation: ticker 55s linear infinite;
+      }
+      @keyframes ticker {
+        from { transform: translateX(0); }
+        to { transform: translateX(-50%); }
+      }
+      .pulse-dot {
+        animation: pulseGlow 1.6s ease-in-out infinite;
+      }
+      @keyframes pulseGlow {
+        0%, 100% { opacity: 1; filter: drop-shadow(0 0 4px currentColor); }
+        50% { opacity: 0.55; filter: drop-shadow(0 0 10px currentColor); }
+      }
+      .station-hit { cursor: pointer; }
+      .station-hit:hover circle:first-of-type { r: 7; }
+      .safe-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+      .hide-scroll::-webkit-scrollbar { width: 0; height: 0; }
+    </style>
+  </head>
+  <body class="min-h-screen bg-ink font-display text-white antialiased">
+    <!-- Alert ticker -->
+    <header class="border-b border-line bg-panel">
+      <div class="mx-auto flex max-w-6xl items-center gap-3 px-3 py-2">
+        <span class="shrink-0 rounded bg-bsl/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bsl">
+          Alerts
+        </span>
+        <div class="relative min-w-0 flex-1 overflow-hidden">
+          <div id="ticker-empty" class="text-xs text-mute">Loading system status…</div>
+          <div id="ticker-wrap" class="hidden overflow-hidden">
+            <div id="ticker-track" class="ticker-track flex w-max gap-10 whitespace-nowrap text-xs text-slate-200"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-6xl px-3 py-4 safe-bottom sm:px-4">
+      <!-- Brand + mode tabs -->
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p class="text-[10px] font-semibold uppercase tracking-[0.25em] text-mute">SEPTA Live</p>
+          <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Rail Dashboard</h1>
+        </div>
+        <div class="inline-flex rounded-xl border border-line bg-panel p-1" role="tablist">
+          <button
+            id="tab-subway"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            class="mode-tab rounded-lg bg-mfl px-3 py-2 text-sm font-semibold text-white sm:px-4"
+          >
+            🚇 Subway (BSL / MFL)
+          </button>
+          <button
+            id="tab-rail"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            class="mode-tab rounded-lg px-3 py-2 text-sm font-semibold text-mute sm:px-4"
+          >
+            🚆 Regional Rail
+          </button>
+        </div>
+      </div>
+
+      <!-- SUBWAY MODE -->
+      <section id="mode-subway" class="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <div class="rounded-2xl border border-line bg-panel p-3 sm:p-4">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3 text-xs font-semibold">
+              <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-bsl"></span>BSL · Orange</span>
+              <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-mfl"></span>MFL · Blue</span>
+            </div>
+            <select
+              id="station-select"
+              class="rounded-lg border border-line bg-ink px-3 py-2 text-xs font-medium text-white outline-none focus:border-mfl"
+            >
+              <option value="">Select station…</option>
+            </select>
+          </div>
+
+          <div class="relative overflow-hidden rounded-xl bg-ink/60 ring-1 ring-line">
+            <svg id="schematic" viewBox="0 0 420 640" class="mx-auto h-auto w-full max-w-md" role="img" aria-label="BSL and MFL schematic map">
+              <!-- MFL horizontal -->
+              <line x1="28" y1="320" x2="392" y2="320" stroke="#0099D8" stroke-width="6" stroke-linecap="round" />
+              <!-- BSL vertical -->
+              <line x1="210" y1="36" x2="210" y2="604" stroke="#F58220" stroke-width="6" stroke-linecap="round" />
+              <!-- Intersection halo -->
+              <circle cx="210" cy="320" r="14" fill="#0B0F17" stroke="#E2E8F0" stroke-width="2" />
+              <g id="station-layer"></g>
+              <g id="vehicle-layer"></g>
+            </svg>
+            <p id="subway-status" class="absolute bottom-2 left-2 rounded bg-ink/80 px-2 py-1 text-[10px] text-mute">
+              Syncing trains…
+            </p>
+          </div>
+        </div>
+
+        <!-- Glanceable timer -->
+        <aside id="timer-card" class="rounded-2xl border border-line bg-panel p-5 sm:p-6">
+          <p class="text-[10px] font-bold uppercase tracking-[0.2em] text-mute">Next Arrival</p>
+          <p id="timer-station" class="mt-1 text-lg font-semibold text-slate-200">Tap a station</p>
+
+          <div class="mt-6 text-center">
+            <p id="timer-countdown" class="font-mono text-6xl font-bold leading-none tracking-tight text-white sm:text-7xl">—</p>
+            <p id="timer-unit" class="mt-1 text-sm font-semibold uppercase tracking-widest text-mute">min</p>
+          </div>
+
+          <div class="mt-6 flex flex-wrap items-center justify-center gap-2">
+            <span id="timer-direction" class="rounded-md bg-line px-3 py-1.5 text-sm font-bold uppercase tracking-wide text-mute">—</span>
+            <span id="timer-line" class="rounded-md px-3 py-1.5 text-sm font-bold uppercase tracking-wide text-ink">—</span>
+          </div>
+
+          <div class="mt-6 space-y-3 border-t border-line pt-4 text-sm">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-mute">Next Train</span>
+              <span id="timer-delay" class="font-semibold text-slate-100">Select a stop</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-mute">Headsign</span>
+              <span id="timer-headsign" class="truncate font-semibold text-slate-100">—</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-mute">Track / Status</span>
+              <span id="timer-status" class="font-semibold text-slate-100">—</span>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- REGIONAL RAIL MODE -->
+      <section id="mode-rail" class="hidden">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-mute">Active Trains</h2>
+          <span id="rail-count" class="text-xs text-mute"></span>
+        </div>
+        <div id="rail-list" class="space-y-2"></div>
+        <p id="rail-empty" class="hidden rounded-xl border border-dashed border-line px-4 py-10 text-center text-sm text-mute">
+          No Regional Rail trains reporting right now.
+        </p>
+      </section>
+    </main>
+
+    <script>
+      const POLL_SUBWAY_MS = 15_000;
+      const POLL_ALERTS_MS = 60_000;
+      const POLL_TRAINS_MS = 20_000;
+      const NO_GPS_DELAY = 900;
+
+      /** Schematic station definitions: t = 0..1 along each line axis. */
+      const BSL_STATIONS = [
+        { id: "bsl-fern", name: "Fern Rock", line: "BSL", t: 0.02, label: true },
+        { id: "bsl-olney", name: "Olney", line: "BSL", t: 0.12, label: false },
+        { id: "bsl-erie", name: "Erie", line: "BSL", t: 0.28, label: true },
+        { id: "bsl-girard", name: "Girard", line: "BSL", t: 0.4, label: false },
+        { id: "bsl-spring", name: "Spring Garden", line: "BSL", t: 0.46, label: false },
+        { id: "bsl-city", name: "City Hall", line: "BSL", t: 0.52, label: true },
+        { id: "bsl-walnut", name: "Walnut-Locust", line: "BSL", t: 0.58, label: false },
+        { id: "bsl-tasker", name: "Tasker-Morris", line: "BSL", t: 0.72, label: false },
+        { id: "bsl-oregon", name: "Oregon", line: "BSL", t: 0.84, label: true },
+        { id: "bsl-nrg", name: "NRG", line: "BSL", t: 0.96, label: true },
+      ];
+
+      const MFL_STATIONS = [
+        { id: "mfl-69", name: "69th St", line: "MFL", t: 0.04, label: true },
+        { id: "mfl-52", name: "52nd St", line: "MFL", t: 0.18, label: false },
+        { id: "mfl-40", name: "40th St", line: "MFL", t: 0.28, label: false },
+        { id: "mfl-30", name: "30th St", line: "MFL", t: 0.36, label: true },
+        { id: "mfl-15", name: "15th St", line: "MFL", t: 0.48, label: true },
+        { id: "mfl-13", name: "13th St", line: "MFL", t: 0.52, label: false },
+        { id: "mfl-8", name: "8th St", line: "MFL", t: 0.58, label: false },
+        { id: "mfl-2", name: "2nd St", line: "MFL", t: 0.66, label: false },
+        { id: "mfl-girard", name: "Girard", line: "MFL", t: 0.74, label: false },
+        { id: "mfl-erie", name: "Erie-Torresdale", line: "MFL", t: 0.88, label: false },
+        { id: "mfl-ftc", name: "Frankford TC", line: "MFL", t: 0.96, label: true },
+      ];
+
+      const ALL_STATIONS = [...BSL_STATIONS, ...MFL_STATIONS];
+
+      let mode = "subway";
+      let selectedStationId = null;
+      let subwayTrips = { BSL: [], MFL: [] };
+      let trains = [];
+      let subwayTimer = null;
+      let trainsTimer = null;
+      let alertsTimer = null;
+      let countdownTimer = null;
+      let arrivalAtMs = null;
+
+      const $ = (id) => document.getElementById(id);
+
+      async function safeJson(url) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          return await res.json();
+        } catch {
+          return null;
+        }
+      }
+
+      function bslPoint(t) {
+        return { x: 210, y: 36 + t * (604 - 36) };
+      }
+
+      function mflPoint(t) {
+        return { x: 28 + t * (392 - 28), y: 320 };
+      }
+
+      function stationPoint(station) {
+        return station.line === "BSL" ? bslPoint(station.t) : mflPoint(station.t);
+      }
+
+      function dirBadge(line, direction) {
+        const d = (direction || "").toLowerCase();
+        if (line === "BSL") {
+          if (d.includes("north")) return "NB";
+          if (d.includes("south")) return "SB";
+          return d.includes("0") ? "SB" : "NB";
+        }
+        if (d.includes("east")) return "EB";
+        if (d.includes("west")) return "WB";
+        return "—";
+      }
+
+      function delayLabel(delay) {
+        if (delay == null || delay >= NO_GPS_DELAY) return { text: "Tracking unavailable", tone: "text-mute" };
+        if (delay <= 0) return { text: "On-Time", tone: "text-emerald-400" };
+        if (delay <= 5) return { text: `Delayed ${delay} min`, tone: "text-amber-300" };
+        return { text: `Delayed ${delay} min`, tone: "text-rose-400" };
+      }
+
+      function fuzzyStationMatch(a, b) {
+        if (!a || !b) return false;
+        const na = a.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const nb = b.toLowerCase().replace(/[^a-z0-9]/g, "");
+        return na.includes(nb) || nb.includes(na);
+      }
+
+      function findStationByTripHint(trip, line) {
+        const hint = trip.next_station || trip.estimated_stop || trip.headsign || "";
+        const pool = line === "BSL" ? BSL_STATIONS : MFL_STATIONS;
+        return pool.find((s) => fuzzyStationMatch(s.name, hint)) || null;
+      }
+
+      /** Place trip indicator using sequence or matched station. */
+      function tripAnchor(trip, line) {
+        const stations = line === "BSL" ? BSL_STATIONS : MFL_STATIONS;
+        const seq = trip.next_stop_sequence;
+        if (seq != null && !Number.isNaN(Number(seq)) && stations.length) {
+          const idx = Math.max(0, Math.min(stations.length - 1, Number(seq) - 1));
+          return stations[idx];
+        }
+        return findStationByTripHint(trip, line);
+      }
+
+      function renderStations() {
+        const layer = $("station-layer");
+        layer.innerHTML = "";
+        const select = $("station-select");
+        select.innerHTML = '<option value="">Select station…</option>';
+
+        const groups = [
+          { label: "BSL", items: BSL_STATIONS },
+          { label: "MFL", items: MFL_STATIONS },
+        ];
+
+        groups.forEach((g) => {
+          const og = document.createElement("optgroup");
+          og.label = g.label;
+          g.items.forEach((station) => {
+            const opt = document.createElement("option");
+            opt.value = station.id;
+            opt.textContent = `${station.name} (${station.line})`;
+            og.appendChild(opt);
+
+            const { x, y } = stationPoint(station);
+            const color = station.line === "BSL" ? "#F58220" : "#0099D8";
+            const gEl = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            gEl.classList.add("station-hit");
+            gEl.dataset.stationId = station.id;
+            gEl.innerHTML = `
+              <circle cx="${x}" cy="${y}" r="5" fill="#0B0F17" stroke="${color}" stroke-width="2.5" />
+              <circle cx="${x}" cy="${y}" r="14" fill="transparent" />
+              ${
+                station.label
+                  ? `<text x="${station.line === "BSL" ? x + 12 : x}" y="${
+                      station.line === "BSL" ? y + 4 : y - 10
+                    }" fill="#94A3B8" font-size="9" font-family="DM Sans, sans-serif" text-anchor="${
+                      station.line === "BSL" ? "start" : "middle"
+                    }">${station.name}</text>`
+                  : ""
+              }
+            `;
+            gEl.addEventListener("click", () => selectStation(station.id));
+            layer.appendChild(gEl);
+          });
+          select.appendChild(og);
+        });
+
+        select.addEventListener("change", () => {
+          if (select.value) selectStation(select.value);
+        });
+      }
+
+      function renderVehicles() {
+        const layer = $("vehicle-layer");
+        layer.innerHTML = "";
+        let plotted = 0;
+
+        ["BSL", "MFL"].forEach((line) => {
+          const color = line === "BSL" ? "#F58220" : "#0099D8";
+          (subwayTrips[line] || []).forEach((trip) => {
+            const station = tripAnchor(trip, line);
+            if (!station) return;
+            const { x, y } = stationPoint(station);
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.setAttribute("class", "pulse-dot");
+            g.style.color = color;
+            g.innerHTML = `
+              <circle cx="${x}" cy="${y}" r="9" fill="${color}" opacity="0.25" />
+              <circle cx="${x}" cy="${y}" r="4.5" fill="${color}" />
+            `;
+            layer.appendChild(g);
+            plotted++;
+          });
+        });
+
+        $("subway-status").textContent =
+          plotted > 0
+            ? `${plotted} live indicators · refreshed ${new Date().toLocaleTimeString()}`
+            : "No GPS fixes — showing schedule status only";
+      }
+
+      function selectStation(stationId) {
+        selectedStationId = stationId;
+        $("station-select").value = stationId;
+        updateTimerCard();
+        startLocalCountdown();
+      }
+
+      function bestTripForStation(station) {
+        const trips = subwayTrips[station.line] || [];
+        if (!trips.length) return null;
+
+        const matching = trips.filter(
+          (t) =>
+            fuzzyStationMatch(t.next_station, station.name) ||
+            fuzzyStationMatch(t.estimated_stop, station.name)
+        );
+        if (matching.length) {
+          return matching.sort((a, b) => (a.delay ?? 999) - (b.delay ?? 999))[0];
+        }
+
+        // Fallback: nearest by stop sequence vs station index
+        const pool = station.line === "BSL" ? BSL_STATIONS : MFL_STATIONS;
+        const idx = pool.findIndex((s) => s.id === station.id);
+        return trips
+          .map((t) => {
+            const anchor = tripAnchor(t, station.line);
+            const aIdx = anchor ? pool.findIndex((s) => s.id === anchor.id) : idx;
+            return { trip: t, dist: Math.abs(aIdx - idx) };
+          })
+          .sort((a, b) => a.dist - b.dist)[0]?.trip;
+      }
+
+      function estimateMinutes(station, trip) {
+        if (!trip) return null;
+        if (fuzzyStationMatch(trip.next_station, station.name)) {
+          const d = trip.delay;
+          if (d != null && d < NO_GPS_DELAY) return Math.max(1, Math.min(12, d || 2));
+          return 2;
+        }
+        const pool = station.line === "BSL" ? BSL_STATIONS : MFL_STATIONS;
+        const idx = pool.findIndex((s) => s.id === station.id);
+        const anchor = tripAnchor(trip, station.line);
+        const aIdx = anchor ? pool.findIndex((s) => s.id === anchor.id) : idx;
+        const stopsAway = Math.abs(aIdx - idx);
+        return Math.max(1, Math.round(stopsAway * 1.5) || 3);
+      }
+
+      function updateTimerCard() {
+        const station = ALL_STATIONS.find((s) => s.id === selectedStationId);
+        if (!station) {
+          $("timer-station").textContent = "Tap a station";
+          $("timer-countdown").textContent = "—";
+          $("timer-direction").textContent = "—";
+          $("timer-line").textContent = "—";
+          $("timer-delay").textContent = "Select a stop";
+          $("timer-headsign").textContent = "—";
+          $("timer-status").textContent = "—";
+          arrivalAtMs = null;
+          return;
+        }
+
+        const trip = bestTripForStation(station);
+        const mins = estimateMinutes(station, trip);
+        $("timer-station").textContent = `${station.name} · ${station.line}`;
+
+        if (mins == null) {
+          $("timer-countdown").textContent = "—";
+          arrivalAtMs = null;
+        } else {
+          arrivalAtMs = Date.now() + mins * 60_000;
+          $("timer-countdown").textContent = String(mins);
+        }
+
+        const lineColor = station.line === "BSL" ? "bg-bsl" : "bg-mfl";
+        $("timer-line").className = `rounded-md px-3 py-1.5 text-sm font-bold uppercase tracking-wide text-ink ${lineColor}`;
+        $("timer-line").textContent = station.line;
+
+        if (!trip) {
+          $("timer-direction").textContent = "—";
+          $("timer-delay").textContent = "No active trip data";
+          $("timer-delay").className = "font-semibold text-mute";
+          $("timer-headsign").textContent = "—";
+          $("timer-status").textContent = "Waiting for feed";
+          return;
+        }
+
+        $("timer-direction").textContent = dirBadge(station.line, trip.direction);
+        $("timer-direction").className =
+          "rounded-md bg-line px-3 py-1.5 text-sm font-bold uppercase tracking-wide text-white";
+
+        const dl = delayLabel(trip.delay);
+        $("timer-delay").textContent = `Next Train: ${dl.text}`;
+        $("timer-delay").className = `font-semibold ${dl.tone}`;
+        $("timer-headsign").textContent = trip.headsign || "—";
+        $("timer-status").textContent = trip.status || (trip.estimated ? "Estimated position" : "Live");
+      }
+
+      function startLocalCountdown() {
+        if (countdownTimer) clearInterval(countdownTimer);
+        countdownTimer = setInterval(() => {
+          if (!arrivalAtMs) return;
+          const mins = Math.max(0, Math.ceil((arrivalAtMs - Date.now()) / 60_000));
+          $("timer-countdown").textContent = String(mins);
+          if (mins === 0) $("timer-unit").textContent = "due";
+          else $("timer-unit").textContent = "min";
+        }, 1000);
+      }
+
+      async function loadSubway() {
+        const [bsl, mfl] = await Promise.all([
+          safeJson("/api/v1/subway?line=BSL"),
+          safeJson("/api/v1/subway?line=MFL"),
+        ]);
+
+        subwayTrips.BSL = Array.isArray(bsl?.data) ? bsl.data : [];
+        subwayTrips.MFL = Array.isArray(mfl?.data) ? mfl.data : [];
+        renderVehicles();
+        if (selectedStationId) updateTimerCard();
+      }
+
+      async function loadAlerts() {
+        const data = await safeJson("/api/v1/alerts");
+        const alerts = Array.isArray(data?.alerts) ? data.alerts : Array.isArray(data?.data) ? data.data : [];
+        const empty = $("ticker-empty");
+        const wrap = $("ticker-wrap");
+        const track = $("ticker-track");
+
+        if (!alerts.length) {
+          empty.textContent = "All clear — no active system alerts.";
+          empty.classList.remove("hidden");
+          wrap.classList.add("hidden");
+          return;
+        }
+
+        empty.classList.add("hidden");
+        wrap.classList.remove("hidden");
+        const items = alerts
+          .slice(0, 20)
+          .map((a) => {
+            const route = a.route || a.routeId || "System";
+            const msg = (a.message || "").slice(0, 140);
+            const critical = a.severity === "critical";
+            return `<span class="${critical ? "text-rose-300" : "text-slate-300"}"><strong class="text-white">Rt ${route}</strong> · ${msg}</span>`;
+          })
+          .join('<span class="text-line">◆</span>');
+        track.innerHTML = items + items;
+      }
+
+      async function loadTrains() {
+        const data = await safeJson("/api/v1/trains");
+        trains = Array.isArray(data?.data) ? data.data : [];
+        if (mode === "rail") renderRailList();
+      }
+
+      function renderRailList() {
+        const list = $("rail-list");
+        const empty = $("rail-empty");
+        list.innerHTML = "";
+        $("rail-count").textContent = trains.length ? `${trains.length} active` : "";
+
+        if (!trains.length) {
+          empty.classList.remove("hidden");
+          return;
+        }
+        empty.classList.add("hidden");
+
+        trains.forEach((t) => {
+          const delay = Number(t.delay);
+          let badge = "bg-emerald-500/15 text-emerald-300";
+          let badgeText = "On time";
+          if (Number.isNaN(delay)) {
+            badge = "bg-line text-mute";
+            badgeText = "—";
+          } else if (delay > 8) {
+            badge = "bg-rose-500/15 text-rose-300";
+            badgeText = `+${delay} min`;
+          } else if (delay > 0) {
+            badge = "bg-amber-500/15 text-amber-300";
+            badgeText = `+${delay} min`;
+          }
+
+          const row = document.createElement("article");
+          row.className =
+            "flex flex-wrap items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 sm:flex-nowrap";
+          row.innerHTML = `
+            <div class="w-16 shrink-0">
+              <p class="font-mono text-lg font-bold text-white">${t.train_id ?? "—"}</p>
+              <p class="text-[10px] uppercase tracking-wider text-mute">${t.direction || "Rail"}</p>
+            </div>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold text-slate-100">${t.line || "Regional Rail"}</p>
+              <p class="truncate text-xs text-mute">Next: ${t.next_stop || "—"}</p>
+            </div>
+            <span class="rounded-md px-2.5 py-1 text-xs font-bold ${badge}">${badgeText}</span>
+          `;
+          list.appendChild(row);
+        });
+      }
+
+      function setMode(next) {
+        mode = next;
+        const subwayOn = next === "subway";
+        $("mode-subway").classList.toggle("hidden", !subwayOn);
+        $("mode-rail").classList.toggle("hidden", subwayOn);
+
+        $("tab-subway").setAttribute("aria-selected", subwayOn ? "true" : "false");
+        $("tab-rail").setAttribute("aria-selected", subwayOn ? "false" : "true");
+        $("tab-subway").className = subwayOn
+          ? "mode-tab rounded-lg bg-mfl px-3 py-2 text-sm font-semibold text-white sm:px-4"
+          : "mode-tab rounded-lg px-3 py-2 text-sm font-semibold text-mute sm:px-4";
+        $("tab-rail").className = !subwayOn
+          ? "mode-tab rounded-lg bg-bsl px-3 py-2 text-sm font-semibold text-ink sm:px-4"
+          : "mode-tab rounded-lg px-3 py-2 text-sm font-semibold text-mute sm:px-4";
+
+        if (!subwayOn) renderRailList();
+      }
+
+      function init() {
+        renderStations();
+        $("tab-subway").addEventListener("click", () => setMode("subway"));
+        $("tab-rail").addEventListener("click", () => setMode("rail"));
+
+        loadAlerts();
+        loadSubway();
+        loadTrains();
+
+        subwayTimer = setInterval(loadSubway, POLL_SUBWAY_MS);
+        alertsTimer = setInterval(loadAlerts, POLL_ALERTS_MS);
+        trainsTimer = setInterval(loadTrains, POLL_TRAINS_MS);
+      }
+
+      init();
+    </script>
+  </body>
+</html>

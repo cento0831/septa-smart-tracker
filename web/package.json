@@ -1,0 +1,16 @@
+{
+  "name": "septa-smart-tracker-web",
+  "version": "1.0.0",
+  "description": "Web backend for septa-smart-tracker",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
