@@ -1,118 +1,100 @@
 #include <stdio.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <math.h>
-#include <time.h>
 #include "kinematics.h"
 
 #define MAX_VEHICLES 2048
+#define DEFAULT_SPEED_MPS 10.0
 
 typedef struct {
-    int id;
-    double lat;
-    double lon;
-    long ts; // epoch seconds of last seen
+    char id[32];
     int has_prev;
     double prev_lat;
     double prev_lon;
     long prev_ts;
 } Vehicle;
 
-// A small sample of stops (lat, lon) — extend as needed
-Stop STOPS[] = {
+/* Sample Regional Rail stops used for nearest-stop ETA estimation. */
+static const Stop STOPS[] = {
     {1, "30th Street Station", 39.9556, -75.1810},
     {2, "Suburban Station", 39.9558, -75.1645},
     {3, "Jefferson Station", 39.9526, -75.1579},
     {4, "Temple University", 39.9777, -75.1565},
     {5, "Norristown - Elm Street", 40.1211, -75.3371}
 };
-int N_STOPS = sizeof(STOPS) / sizeof(STOPS[0]);
+static const int N_STOPS = (int)(sizeof(STOPS) / sizeof(STOPS[0]));
 
 static Vehicle vehicles[MAX_VEHICLES];
 
-
-Vehicle *find_vehicle(int id) {
+/** Look up an existing vehicle slot by ID or allocate an unused slot. */
+static Vehicle *find_vehicle(const char *id) {
     for (int i = 0; i < MAX_VEHICLES; ++i) {
-        if (vehicles[i].id == id) return &vehicles[i];
-        if (vehicles[i].id == 0) {
-            vehicles[i].id = id;
+        if (vehicles[i].id[0] == '\0') {
+            snprintf(vehicles[i].id, sizeof(vehicles[i].id), "%s", id);
             vehicles[i].has_prev = 0;
+            return &vehicles[i];
+        }
+        if (strcmp(vehicles[i].id, id) == 0) {
             return &vehicles[i];
         }
     }
     return NULL;
 }
 
-// Nearest stop and distance calculations moved to include/kinematics.h and src/kinematics.c
+/** Write a JSON-escaped string value (including surrounding quotes). */
+static void write_json_string(FILE *out, const char *s) {
+    fputc('"', out);
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; ++p) {
+        if (*p == '"' || *p == '\\') {
+            fputc('\\', out);
+            fputc(*p, out);
+        } else if (*p < 0x20) {
+            fprintf(out, "\\u%04x", *p);
+        } else {
+            fputc(*p, out);
+        }
+    }
+    fputc('"', out);
+}
 
-int main() {
-    // Expect lines of: [id] [lat] [lon] [epoch]
-    int train_id;
+int main(void) {
+    char line[256];
+    char train_id[32];
     double lat, lon;
     long epoch;
 
-    printf("[C Engine] Ready — waiting for input lines: id lat lon epoch\n");
-
-    while (scanf("%d %lf %lf %ld", &train_id, &lat, &lon, &epoch) == 4) {
-        printf("\n[C Engine] Data Received!\n");
-        printf("Tracking Train: %d\n", train_id);
-        printf("Coordinates: %.6f, %.6f @ %ld\n", lat, lon, epoch);
-
-        Vehicle *v = find_vehicle(train_id);
-        if (!v) {
-            printf("No slot available for vehicle %d\n", train_id);
+    while (fgets(line, sizeof(line), stdin) != NULL) {
+        if (sscanf(line, "%31s %lf %lf %ld", train_id, &lat, &lon, &epoch) != 4) {
             continue;
         }
 
-        double speed_m_s = -1.0;
-        if (v->has_prev) {
-            double dist = haversine_m(v->prev_lat, v->prev_lon, lat, lon);
-            long dt = epoch - v->prev_ts;
-            if (dt > 0) {
-                speed_m_s = dist / (double)dt;
+        Vehicle *v = find_vehicle(train_id);
+        double speed_m_s = DEFAULT_SPEED_MPS;
+        if (v) {
+            if (v->has_prev) {
+                speed_m_s = estimate_speed_m_s(
+                    v->prev_lat, v->prev_lon, v->prev_ts,
+                    lat, lon, epoch, DEFAULT_SPEED_MPS
+                );
             }
-        }
-
-        // Update vehicle history
-        v->prev_lat = lat;
-        v->prev_lon = lon;
-        v->prev_ts = epoch;
-        v->has_prev = 1;
-
-        if (speed_m_s > 0) {
-            printf("Estimated speed: %.2f m/s (%.2f km/h)\n", speed_m_s, speed_m_s * 3.6);
-        } else {
-            printf("Estimated speed: unknown (using fallback)\n");
-            speed_m_s = 10.0; // fallback ~36 km/h
+            v->prev_lat = lat;
+            v->prev_lon = lon;
+            v->prev_ts = epoch;
+            v->has_prev = 1;
         }
 
         int si = nearest_stop_index(STOPS, N_STOPS, lat, lon);
-        Stop s = STOPS[si];
-        double dist_to_stop = haversine_m(lat, lon, s.lat, s.lon);
-        double eta_seconds = eta_seconds_between(lat, lon, s.lat, s.lon, speed_m_s);
+        const char *stop_name = (si >= 0) ? STOPS[si].name : "Unknown";
+        double eta_seconds = (si >= 0)
+            ? eta_seconds_between(lat, lon, STOPS[si].lat, STOPS[si].lon, speed_m_s)
+            : -1.0;
 
-        time_t predicted = (time_t)(epoch + (long)round(eta_seconds));
-        char timestr[64];
-        struct tm tm;
-    #if defined(_MSC_VER)
-        gmtime_s(&tm, &predicted);
-    #elif defined(_WIN32)
-        {
-            struct tm *tmp = gmtime(&predicted);
-            if (tmp) tm = *tmp;
-            else memset(&tm, 0, sizeof(tm));
-        }
-    #else
-        gmtime_r(&predicted, &tm);
-    #endif
-        strftime(timestr, sizeof(timestr), "%Y-%m-%dT%H:%M:%SZ", &tm);
-
-        printf("Nearest stop: %s (id=%d) — %.0f meters away\n", s.name, s.id, dist_to_stop);
-        printf("Predicted arrival: %s (in %.0f seconds)\n", timestr, eta_seconds);
+        fputs("{\"id\":", stdout);
+        write_json_string(stdout, train_id);
+        fprintf(stdout, ",\"speed_mps\":%.2f,\"eta_sec\":%.1f,\"nearest_stop\":", speed_m_s, eta_seconds);
+        write_json_string(stdout, stop_name);
+        fputs("}\n", stdout);
         fflush(stdout);
     }
 
-    printf("[C Engine] Input stream closed.\n");
     return 0;
 }

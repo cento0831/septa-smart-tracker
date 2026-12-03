@@ -1,8 +1,7 @@
 #ifndef KINEMATICS_H
 #define KINEMATICS_H
 
-#include <time.h>
-
+/** Minimal stop definition used for nearest-stop kinematics. */
 typedef struct {
     int id;
     const char *name;
